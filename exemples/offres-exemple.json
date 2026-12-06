@@ -1,0 +1,32 @@
+[
+  {
+    "url": "https://example.com/offres/ingenieur-methodes-001",
+    "title": "Ingénieur méthodes industrialisation (H/F)",
+    "company": "Exemple Industrie SAS",
+    "location": "Lyon (69)",
+    "salary": "",
+    "contract": "CDI",
+    "source": "Données fictives",
+    "description": "Offre FICTIVE servant uniquement d'exemple.\n\nMissions : améliorer les procédés de fabrication, rédiger les gammes, piloter des projets d'industrialisation avec la production et la qualité.\n\nProfil : ingénieur généraliste ou mécanique, connaissances en lean manufacturing, Excel avancé, anglais professionnel."
+  },
+  {
+    "url": "https://example.com/offres/chef-de-projet-002",
+    "title": "Chef de projet amélioration continue",
+    "company": "Société Fictive Énergie",
+    "location": "Grenoble (38)",
+    "salary": "42 000 - 48 000 € brut/an",
+    "contract": "CDI",
+    "source": "Données fictives",
+    "description": "Offre FICTIVE servant uniquement d'exemple.\n\nMissions : animer des chantiers d'amélioration continue, suivre les indicateurs de performance, accompagner les équipes terrain.\n\nProfil : première expérience en production, méthodes lean et six sigma, bon relationnel."
+  },
+  {
+    "url": "https://example.com/offres/data-analyst-003",
+    "title": "Data analyst junior",
+    "company": "Démo Conseil",
+    "location": "Paris (75) - hybride",
+    "salary": "",
+    "contract": "CDD",
+    "source": "Données fictives",
+    "description": "Offre FICTIVE servant uniquement d'exemple.\n\nMissions : préparer des tableaux de bord, fiabiliser les données, présenter les résultats aux équipes métier.\n\nProfil : SQL, Python, Power BI ; goût pour la vulgarisation."
+  }
+]
