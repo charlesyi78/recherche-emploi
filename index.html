@@ -196,11 +196,20 @@ ins{background:light-dark(#dff5e7,#123d25);color:inherit;text-decoration:none}
   <div class="panel">
     <h2>Exporter les offres</h2>
     <p class="sub" style="margin-top:0">Toutes les offres avec lien, entreprise, poste, salaire, lieu, statut, score, points forts, écarts, CV adapté et lettre.</p>
-    <div class="row" style="margin-top:12px"><button class="pri" id="xCsv">Télécharger en CSV</button><button id="xJson">Télécharger en JSON</button><button id="xCopy">Copier le JSON</button></div>
+    <div class="row" style="margin-top:12px"><button class="pri" id="xXlsx">Télécharger en Excel (.xlsx)</button><label style="display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:400"><input type="checkbox" id="xAll" style="width:auto"> toutes les offres (y compris écartées, refusées et fusionnées)</label></div>
+    <p class="hint">Par défaut, l'Excel contient les offres en cours. Colonnes : ID, lien, entreprise, poste, lieu, salaire, contrat, source, date de publication, profil recherché, pourquoi c'est pertinent, statut, suivi de candidature, notes, texte de l'annonce, puis en gris les colonnes calculées (score, ajout, vérification du lien, complément en ligne). Un onglet « Mode d'emploi » est inclus.</p>
+    <div class="row" style="margin-top:12px"><button id="xCsv">Télécharger en CSV</button><button id="xJson">Télécharger en JSON</button><button id="xCopy">Copier le JSON</button></div>
     <p class="hint">Le CSV s'ouvre dans Excel ou Google Sheets (séparateur point‑virgule).</p>
   </div>
   <div class="panel">
-    <h2>Importer des offres</h2>
+     <h2>Importer un fichier Excel</h2>
+     <p class="sub" style="margin-top:0">Réimporte l'Excel exporté ci‑dessus après l'avoir complété, ou un fichier avec les mêmes colonnes. Une offre déjà présente (même ID, même lien, ou même entreprise et même poste) est <b>mise à jour</b>, pas dupliquée. Les cellules vides ne remplacent rien.</p>
+     <p class="sub">Pour chaque offre ajoutée ou incomplète, Claude recherche ensuite l'annonce en ligne, vérifie que le lien est actif et complète les champs vides (lieu, contrat, salaire s'il est affiché, texte de l'annonce, profil recherché…). Il n'invente jamais d'offre ni de salaire : une annonce introuvable ou clôturée est signalée comme telle.</p>
+     <div class="row" style="margin-top:10px"><label class="btn pri" style="margin:0">Choisir un fichier .xlsx<input type="file" id="impXlsx" accept=".xlsx" hidden></label><span class="hint" id="xImpState"></span></div>
+     <p class="hint" id="enrichLine"></p>
+  </div>
+  <div class="panel">
+    <h2>Importer des offres (JSON)</h2>
     <p class="sub" style="margin-top:0">Colle un JSON (tableau d'offres avec au moins <code>url</code>, <code>title</code>, <code>company</code>) ou choisis un fichier .json. Les offres dont le lien existe déjà sont ignorées.</p>
     <textarea id="impText" style="min-height:120px" placeholder='[{"url":"https://…","title":"…","company":"…","location":"…","salary":"…","contract":"CDI","description":"…"}]'></textarea>
     <div class="row" style="margin-top:10px"><label class="btn" style="margin:0">Choisir un fichier .json<input type="file" id="impFile" accept=".json" hidden></label><button class="pri" id="impBtn">Importer</button><span class="hint" id="impState"></span></div>
@@ -327,7 +336,7 @@ let pendingR=false;
 function editing(){const a=document.activeElement;return !!(a&&a!==document.body&&(a.isContentEditable||a.matches?.('textarea,input,select'))&&a.closest?.('#board,#pLay,#trk'))}
 function render(){
   if(editing()){pendingR=true;return}
-  computeDups();renderTrack();
+  computeDups();renderTrack();try{renderEnrich()}catch{}
   const hasCv=!!(profile.cvText||'').trim();$('#noProfile').hidden=hasCv;
   $('#scoreAll').hidden=!(sample&&hasCv&&offers.some(o=>!o.ai));
   const q=norm($('#q').value),fs=$('#fs').value,so=$('#so').value;
@@ -339,7 +348,7 @@ function render(){
   if(!rows.length){board.innerHTML='<div class="empty">Aucune offre ne correspond à ce filtre.</div>';return}
   board.innerHTML=rows.map(({o,qs})=>{
     const v=o.ai?.global??qs.global;const st=STATUS[o.status||'nouvelle'];
-    const meta=[o.company,o.location,o.contract,o.salary?o.salary:'Salaire non indiqué'].filter(Boolean).map(x=>'<span>'+esc(x)+'</span>').join('')+((dups[o.id]||[]).length?'<span class="na-tag">'+(appliedTwin(o)?'déjà postulé ailleurs ?':'doublon possible')+'</span>':'')+(o.mergedInto?'<span class="na-tag">fusionnée</span>':'');
+    const meta=[o.company,o.location,o.contract,o.salary?o.salary:'Salaire non indiqué'].filter(Boolean).map(x=>'<span>'+esc(x)+'</span>').join('')+((dups[o.id]||[]).length?'<span class="na-tag">'+(appliedTwin(o)?'déjà postulé ailleurs ?':'doublon possible')+'</span>':'')+(o.mergedInto?'<span class="na-tag">fusionnée</span>':'')+(o.enrich&&['pending','running'].includes(o.enrich.status)?'<span class="na-tag">à compléter par Claude</span>':o.enrich&&['notfound','closed'].includes(o.enrich.status)?'<span class="na-tag" style="color:var(--red)">'+(o.enrich.status==='closed'?'annonce clôturée':'annonce introuvable')+'</span>':'');
     return '<article class="offer" data-id="'+esc(o.id)+'"><div class="oh" tabindex="0" role="button" aria-expanded="'+open.has(o.id)+'">'
       +'<div class="num '+cls(v)+'">'+(v==null?'—':esc(v))+'<small>'+(o.ai?'score Claude':'score rapide')+'</small></div>'
       +'<div><div class="ot">'+esc(o.title||'Sans titre')+'</div><div class="om">'+meta+'</div></div>'
@@ -356,6 +365,7 @@ function detail(o,qs){
    +'<select data-act="status" aria-label="Statut" style="width:auto">'+Object.entries(STATUS).map(([k,[l]])=>'<option value="'+k+'"'+((o.status||'nouvelle')===k?' selected':'')+'>'+l+'</option>').join('')+'</select>'
    +'<button data-act="edit">Modifier</button><button class="red" data-act="del">Supprimer</button></div>'
    +'<p class="hint">'+(o.source?'Source : '+esc(o.source)+' · ':'')+(o.linkCheckedAt?'Lien vérifié le '+esc(o.linkCheckedAt):'Lien non vérifié')+(o.addedBy?' · ajoutée par '+esc(o.addedBy):'')+'</p>'+dupBlock(o)
+   +(o.enrich?'<p class="hint">Complément en ligne : '+esc((ENRICH[o.enrich.status]||o.enrich.status)+(o.enrich.note?' · '+o.enrich.note:'')+(o.enrich.doneAt?' ('+new Date(o.enrich.doneAt).toLocaleDateString('fr-FR')+')':''))+'</p>':'')+(o.why?'<h3>Pourquoi c\'est pertinent</h3><p>'+esc(o.why)+'</p>':'')+(o.wanted?'<h3>Profil recherché</h3><p>'+esc(o.wanted)+'</p>':'')
    +'<h3>Correspondance</h3><div class="bars">'+bars.map(([l,v])=>'<div class="bar"><span style="text-align:left;font-weight:400">'+l+'</span><i><b style="width:'+(v==null?0:Math.max(0,Math.min(100,+v)))+'%"></b></i><span>'+(v==null?'—':esc(v))+'</span></div>').join('')+'</div>'
    +(qs.bad&&!a?'<p class="hint" style="color:var(--red)">Contient un terme de ta liste « À exclure ».</p>':'')
    +(a?'<p>'+esc(a.verdict||'')+'</p><div class="grid" style="gap:0 24px"><div><h3>Points forts</h3><ul class="pts">'+(a.strengths||[]).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div><div><h3>Écarts / points à vérifier</h3><ul class="pts">'+(a.gaps||[]).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div></div>'+((a.missingKeywords||[]).length?'<p class="hint">Mots‑clés de l\'annonce absents du CV : '+esc(a.missingKeywords.join(', '))+'</p>':''):'<p class="hint">Score rapide = mots‑clés et critères retrouvés dans l\'annonce. Le score Claude lit le CV et l\'annonce en entier.</p>')
@@ -792,9 +802,141 @@ $('#impFile').onchange=async e=>{const f=e.target.files[0];if(f)$('#impText').va
 $('#impBtn').onclick=async()=>{
   let arr;try{arr=JSON.parse($('#impText').value);if(!Array.isArray(arr))arr=arr.offers||[arr]}catch{$('#impState').textContent='JSON invalide';return}
   const have=new Set(offers.map(o=>o.url));let n=0,skip=0;
-  for(const r of arr){if(!r||!safeUrl(r.url)||have.has(r.url)){skip++;continue}const keep=['url','title','company','location','salary','contract','source','description','linkCheckedAt','notes','cv','letter','status','ai','addedBy'];const d={};keep.forEach(k=>{if(r[k]!=null)d[k]=r[k]});d.status=STATUS[d.status]?d.status:'nouvelle';d.addedAt=Date.now();try{await saveOffer(newId(),d);have.add(r.url);n++}catch(e){$('#impState').textContent='Arrêt : '+(e.code||e.message);break}}
+  for(const r of arr){if(!r||!safeUrl(r.url)||have.has(r.url)){skip++;continue}const keep=['url','title','company','location','salary','contract','source','postedAt','wanted','why','description','linkCheckedAt','notes','cv','letter','status','ai','addedBy'];const d={};keep.forEach(k=>{if(r[k]!=null)d[k]=r[k]});d.status=STATUS[d.status]?d.status:'nouvelle';d.addedAt=Date.now();try{await saveOffer(newId(),d);have.add(r.url);n++}catch(e){$('#impState').textContent='Arrêt : '+(e.code||e.message);break}}
   $('#impState').textContent=n+' offre(s) importée(s)'+(skip?', '+skip+' ignorée(s)':'');if(n)$('#impText').value='';
 };
+
+/* ---------- Excel (.xlsx) : export, import avec mise à jour, complément en ligne ---------- */
+/* Fichier .xlsx écrit et lu sans bibliothèque externe (zip + XML). */
+const XCOLS=[
+  ['id','ID (ne pas modifier)','ro'],['url','Lien'],['company','Entreprise'],['title','Poste'],['location','Lieu'],['salary','Salaire'],['contract','Contrat'],['source','Source'],['postedAt','Publiée le','date'],
+  ['wanted','Profil recherché'],['why','Pourquoi c\'est pertinent'],['status','Statut'],['appliedAt','Postulé le','date'],['via','Via'],['followUpAt','Relance','date'],['next','Prochaine étape'],['notes','Notes'],['description','Annonce'],
+  ['score','Score','ro'],['strengths','Points forts (Claude)','ro'],['addedTxt','Ajoutée le','ro'],['linkCheckedAt','Lien vérifié le','ro'],['enrichTxt','Complément en ligne','ro']];
+const XEDIT=XCOLS.filter(c=>c[2]!=='ro'&&c[0]!=='id').map(c=>c[0]);
+const XWIDTH={id:14,url:40,company:22,title:34,location:18,salary:16,contract:10,source:14,postedAt:12,wanted:40,why:40,status:14,appliedAt:12,via:16,followUpAt:12,next:24,notes:30,description:60,score:8,strengths:40,addedTxt:12,linkCheckedAt:14,enrichTxt:28};
+const ENRICH={pending:'En attente (prochaine veille)',running:'En cours',done:'Complétée',notfound:'Offre introuvable en ligne',closed:'Offre clôturée'};
+const xKey=s=>norm(s).replace(/\(.*?\)/g,'').replace(/[^a-z0-9]/g,'');
+const XALIAS={lien:'url',url:'url',entreprise:'company',societe:'company',poste:'title',intitule:'title',lieu:'location',ville:'location',salaire:'salary',remuneration:'salary',contrat:'contract',source:'source',publieele:'postedAt',datedepublication:'postedAt',profilrecherche:'wanted',profil:'wanted',pourquoicestpertinent:'why',pertinence:'why',pourquoi:'why',statut:'status',postulele:'appliedAt',via:'via',relance:'followUpAt',prochaineetape:'next',notes:'notes',annonce:'description',description:'description',id:'id'};
+const xmlEsc=s=>String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const colName=i=>{let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s};
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0};
+function zipStore(files){/* zip sans compression : [ [nom, texte], … ] */
+  const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  for(const [name,text] of files){const nb=enc.encode(name),db=enc.encode(text),cr=crc32(db);
+    const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint32(14,cr,true);lh.setUint32(18,db.length,true);lh.setUint32(22,db.length,true);lh.setUint16(26,nb.length,true);
+    const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint32(16,cr,true);ch.setUint32(20,db.length,true);ch.setUint32(24,db.length,true);ch.setUint16(28,nb.length,true);ch.setUint32(42,off,true);
+    parts.push(new Uint8Array(lh.buffer),nb,db);cen.push(new Uint8Array(ch.buffer),nb);off+=30+nb.length+db.length}
+  const cs=cen.reduce((a,b)=>a+b.length,0);const end=new DataView(new ArrayBuffer(22));end.setUint32(0,0x06054b50,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cs,true);end.setUint32(16,off,true);
+  return new Blob([...parts,...cen,new Uint8Array(end.buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
+function sheetXml(rows,{widths=[],styles=[],valid=null,freeze=true}={}){/* rows : tableaux de textes ; styles : style par colonne (ligne 1 = en‑tête) */
+  const cell=(v,r,c,s)=>{v=v==null?'':String(v).slice(0,32000);return '<c r="'+colName(c)+r+'" t="inlineStr" s="'+s+'"><is><t xml:space="preserve">'+xmlEsc(v)+'</t></is></c>'};
+  const last=colName(Math.max(0,(rows[0]||[]).length-1))+Math.max(1,rows.length);
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:'+last+'"/>'
+   +'<sheetViews><sheetView workbookViewId="0">'+(freeze?'<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>':'')+'</sheetView></sheetViews>'
+   +'<cols>'+widths.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'
+   +rows.map((r,i)=>'<row r="'+(i+1)+'">'+r.map((v,c)=>cell(v,i+1,c,i?(styles[c]||0):(styles[c]===3?4:1))).join('')+'</row>').join('')+'</sheetData>'
+   +(freeze&&rows.length?'<autoFilter ref="A1:'+last+'"/>':'')
+   +(valid?'<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="'+valid.ref+'"><formula1>"'+xmlEsc(valid.list.join(','))+'"</formula1></dataValidation></dataValidations>':'')
+   +'</worksheet>'}
+function buildXlsx(sheets){/* sheets : [{name, xml}] */
+  const ct='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheets.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>';
+  const rels='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+  const wb='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+sheets.map((s,i)=>'<sheet name="'+xmlEsc(s.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets>'+(sheets[0].filter?'<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">\''+xmlEsc(sheets[0].name)+'\'!$A$1:$'+sheets[0].filter+'</definedName></definedNames>':'')+'</workbook>';
+  const wbr='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+sheets.map((s,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+'<Relationship Id="rId'+(sheets.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+  /* styles : 0 normal · 1 en‑tête modifiable (gras, fond bleu clair) · 2 texte renvoyé à la ligne · 3 colonne lecture seule (gris) · 4 en‑tête lecture seule */
+  const st='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FF666666"/><name val="Calibri"/></font></fonts>'
+   +'<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCE8F7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEDEDED"/><bgColor indexed="64"/></patternFill></fill></fills>'
+   +'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+   +'<cellXfs count="5"><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"><alignment vertical="top"/></xf><xf numFmtId="49" fontId="1" fillId="2" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="49" fontId="2" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"><alignment vertical="top"/></xf><xf numFmtId="49" fontId="1" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>'
+   +'<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  return zipStore([['[Content_Types].xml',ct],['_rels/.rels',rels],['xl/workbook.xml',wb],['xl/_rels/workbook.xml.rels',wbr],['xl/styles.xml',st],...sheets.map((s,i)=>['xl/worksheets/sheet'+(i+1)+'.xml',s.xml])])}
+const CLOSED=['refusee','ecartee'];
+const xRow=o=>{const f=flat(o);return XCOLS.map(([k])=>{
+  if(k==='status')return f.status;if(k==='score')return f.score;if(k==='strengths')return f.strengths;if(k==='addedTxt')return f.addedTxt;
+  if(k==='enrichTxt'){const e=o.enrich;return e?(ENRICH[e.status]||e.status||'')+(e.note?' : '+e.note:''):''}
+  if(['postedAt','appliedAt','followUpAt'].includes(k))return fd(o[k]);return o[k]??''})};
+function offersXlsx(all){
+  const list=offers.filter(o=>all||(!o.mergedInto&&!CLOSED.includes(o.status||'nouvelle')));
+  const rows=[XCOLS.map(c=>c[1]),...list.map(xRow)];
+  const styles=XCOLS.map(c=>c[2]==='ro'?3:['description','wanted','why','notes','strengths'].includes(c[0])?2:0);
+  const si=XCOLS.findIndex(c=>c[0]==='status'),sc=colName(si);
+  const s1={name:'Offres',filter:colName(XCOLS.length-1)+rows.length,xml:sheetXml(rows,{widths:XCOLS.map(c=>XWIDTH[c[0]]||16),styles,valid:{ref:sc+'2:'+sc+'2000',list:Object.values(STATUS).map(s=>s[0])}})};
+  const help=[['Mode d\'emploi'],
+    ['1. Complète ou corrige les colonnes à en‑tête bleu, ajoute des lignes pour de nouvelles offres, puis réimporte ce fichier dans l\'onglet « Export / import ».'],
+    ['2. Une ligne est rapprochée d\'une offre existante par sa colonne ID, sinon par le même lien, sinon par la même entreprise et le même poste : l\'offre est alors mise à jour, jamais dupliquée.'],
+    ['3. Une cellule vide ne remplace rien : seules les cellules remplies mettent à jour l\'offre.'],
+    ['4. Pour une nouvelle offre, il suffit d\'un lien, ou d\'une entreprise et d\'un poste. Claude recherche ensuite l\'annonce en ligne, vérifie que le lien est actif et complète les champs vides, sans jamais inventer d\'offre ni de salaire.'],
+    ['5. Les colonnes grises (score, dates d\'ajout et de vérification, complément en ligne) sont calculées par l\'application : elles sont ignorées à l\'import.'],
+    ['6. Dates au format JJ/MM/AAAA. Statuts possibles : '+Object.values(STATUS).map(s=>s[0]).join(', ')+'.'],
+    ['Export du '+today()+' : '+list.length+' offre(s)'+(all?' (toutes)':' en cours')+'.']];
+  const s2={name:'Mode d\'emploi',xml:sheetXml(help,{widths:[120],styles:[2],freeze:false})};
+  return buildXlsx([s1,s2])}
+/* --- lecture --- */
+async function unzip(buf){const u=new Uint8Array(buf),dv=new DataView(buf);let e=-1;for(let i=u.length-22;i>=Math.max(0,u.length-65557);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}
+  if(e<0)throw new Error('fichier non reconnu (pas un .xlsx)');const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const out={},dec=new TextDecoder();
+  for(let k=0;k<n;k++){if(dv.getUint32(p,true)!==0x02014b50)break;const m=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+    const name=dec.decode(u.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true);const raw=u.subarray(ds,ds+cs);
+    out[name]=async()=>{if(m===0)return dec.decode(raw);if(m!==8)throw new Error('compression non gérée');if(typeof DecompressionStream==='undefined')throw new Error('navigateur trop ancien pour lire un .xlsx');
+      return await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()}}
+  return out}
+async function readXlsx(buf){const z=await unzip(buf);const P=s=>new DOMParser().parseFromString(s,'application/xml');const tags=(d,t)=>Array.from(d.getElementsByTagNameNS('*',t));
+  let sheet='xl/worksheets/sheet1.xml';
+  try{const wb=P(await z['xl/workbook.xml']()),rels=P(await z['xl/_rels/workbook.xml.rels']());const first=tags(wb,'sheet')[0];const rid=first&&(first.getAttribute('r:id')||first.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'));const rel=tags(rels,'Relationship').find(r=>r.getAttribute('Id')===rid);if(rel){const t=rel.getAttribute('Target');sheet=t.startsWith('/')?t.slice(1):'xl/'+t.replace(/^\.\//,'')}}catch{}
+  if(!z[sheet])throw new Error('feuille introuvable dans le fichier');
+  const ss=z['xl/sharedStrings.xml']?tags(P(await z['xl/sharedStrings.xml']()),'si').map(si=>tags(si,'t').map(t=>t.textContent).join('')):[];
+  const d=P(await z[sheet]());const rows=[];
+  for(const r of tags(d,'row')){const row=[];let ci=0;for(const c of tags(r,'c')){const ref=c.getAttribute('r');if(ref){const L=ref.match(/^[A-Z]+/)[0];ci=[...L].reduce((a,ch)=>a*26+ch.charCodeAt(0)-64,0)-1}
+      const t=c.getAttribute('t'),v=tags(c,'v')[0]?.textContent??'';let val=t==='s'?(ss[+v]??''):t==='inlineStr'?tags(c,'t').map(x=>x.textContent).join(''):t==='b'?(v==='1'?'VRAI':'FAUX'):v;
+      if(t!=='s'&&t!=='inlineStr'&&t!=='str'&&v!==''&&!isNaN(+v))val={num:+v};row[ci++]=val}
+    const rn=+r.getAttribute('r')||rows.length+1;rows[rn-1]=row}
+  return Array.from(rows,r=>r||[])}
+const xDate=v=>{if(v&&typeof v==='object'){const n=v.num;if(n>20000&&n<80000){const d=new Date(Math.round((n-25569)*864e5));return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0')}return String(n)}
+  const s=String(v||'').trim();let m=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);if(m)return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[0]:s};
+const xText=v=>v&&typeof v==='object'?String(v.num):String(v??'').trim();
+const urlKey=u=>String(u||'').trim().toLowerCase().replace(/#.*$/,'').replace(/[?&](utm_[a-z]+|refid|trk|from)=[^&]*/g,'').replace(/\/+$/,'');
+function findMatch(r){const live=offers.filter(o=>!o.mergedInto);const pool=[...live,...offers.filter(o=>o.mergedInto)];
+  if(r.id){const o=offers.find(x=>x.id===r.id);if(o)return o.mergedInto?offers.find(x=>x.id===o.mergedInto)||o:o}
+  if(r.url){const k=urlKey(r.url);const o=pool.find(x=>[x.url,...(x.altUrls||[])].some(u=>u&&urlKey(u)===k));if(o)return o.mergedInto?offers.find(x=>x.id===o.mergedInto)||o:o}
+  if(r.company&&r.title)return live.find(x=>dice(cn(x.company),cn(r.company))>=.8&&jac(tt(x.title),tt(r.title))>=.6)||null;
+  return null}
+const MUST=['url','company','title','location','contract','description'];
+let enrichReq=null;
+async function importRows(rows){
+  const head=(rows[0]||[]).map(h=>{const k=xKey(xText(h));return XALIAS[k]||XCOLS.find(c=>xKey(c[1])===k)?.[0]||null});
+  if(!head.includes('url')&&!(head.includes('company')&&head.includes('title')))throw new Error('en‑têtes non reconnus : il faut au moins une colonne « Lien », ou « Entreprise » et « Poste »');
+  const SL=Object.fromEntries(Object.entries(STATUS).map(([k,[l]])=>[norm(l),k]));Object.keys(STATUS).forEach(k=>SL[norm(k)]=k);SL['postule']='postulee';SL['a postuler']='a_postuler';
+  const res={created:0,updated:0,same:0,skipped:[],toEnrich:0,upd:new Set()};const seen=new Set(),acc={};
+  for(let i=1;i<rows.length;i++){const row=rows[i];if(!row||!row.some(v=>xText(v)))continue;const r={};
+    head.forEach((k,c)=>{if(!k||(k!=='id'&&!XEDIT.includes(k)))return;const v=row[c];if(['postedAt','appliedAt','followUpAt'].includes(k)){const d=xDate(v);if(d)r[k]=d}else{const s=xText(v);if(s)r[k]=s}});
+    if(r.status){const k=SL[norm(r.status)];if(k)r.status=k;else{res.skipped.push('ligne '+(i+1)+' : statut « '+r.status+' » inconnu, ignoré');delete r.status}}
+    if(r.url&&!safeUrl(r.url)){res.skipped.push('ligne '+(i+1)+' : lien non https ignoré');delete r.url}
+    if(!r.id&&!r.url&&!(r.company&&r.title)){res.skipped.push('ligne '+(i+1)+' : ni lien, ni entreprise + poste');continue}
+    const m=findMatch(r);const {id:_rid,...vals}=r;
+    if(m){const first=!seen.has(m.id);seen.add(m.id);const o={...m,...(acc[m.id]||{})};
+      const patch={};for(const [k,v] of Object.entries(vals)){if(k==='url'&&o.url&&urlKey(o.url)!==urlKey(v)){if(![o.url,...(o.altUrls||[])].some(u=>urlKey(u)===urlKey(v)))patch.altUrls=[...(o.altUrls||[]),v];continue}if(String(o[k]??'')!==v)patch[k]=v}
+      if(patch.status==='postulee'&&!o.appliedAt&&!patch.appliedAt)patch.appliedAt=iso(new Date());
+      const merged={...o,...patch};const miss=MUST.filter(k=>!merged[k]);
+      if(miss.length&&o.enrich?.status!=='pending'&&o.enrich?.status!=='running'&&!(o.enrich&&['notfound','closed'].includes(o.enrich.status)&&!Object.keys(patch).length)){patch.enrich={status:'pending',requestedAt:Date.now(),missing:miss,from:'import Excel'};res.toEnrich++}
+      if(!Object.keys(patch).length){if(first)res.same++;continue}
+      acc[o.id]={...(acc[o.id]||{}),...patch};
+      try{await patchOffer(o.id,acc[o.id]);if(first||!res.upd.has(o.id)){res.updated++;res.upd.add(o.id);if(!first)res.same--}}catch(e){res.skipped.push('arrêt à la ligne '+(i+1)+' : '+(e.code||e.message));break}}
+    else{if(r.id&&!r.url&&!(r.company&&r.title)){res.skipped.push('ligne '+(i+1)+' : ID inconnu');continue}
+      const d={...vals,status:vals.status||'nouvelle',addedAt:Date.now(),addedBy:'import Excel ('+today()+')'};
+      d.enrich={status:'pending',requestedAt:Date.now(),missing:MUST.filter(k=>!d[k]).concat(['lien à vérifier']),from:'import Excel'};
+      const nid=newId();try{await saveOffer(nid,d);seen.add(nid);if(!offers.some(x=>x.id===nid))offers.push({id:nid,...d});res.created++;res.toEnrich++}catch(e){res.skipped.push('arrêt à la ligne '+(i+1)+' : '+(e.code||e.message));break}}}
+  if(res.toEnrich&&db){try{await db.doc('requests/enrich').set({status:'pending',requestedAt:Date.now(),count:offers.filter(o=>o.enrich?.status==='pending').length})}catch{}}
+  return res}
+function renderEnrich(){const l=$('#enrichLine');if(!l)return;const n=offers.filter(o=>o.enrich?.status==='pending'||o.enrich?.status==='running').length;
+  l.textContent=!db?'Complément en ligne : disponible seulement dans la version en ligne de l\'application.'
+   :n?n+' offre(s) en attente de complément en ligne. Elles seront recherchées et vérifiées par la veille de demain matin (7 h 43) ; pour le faire tout de suite, écris « complète les offres importées » à Claude dans le projet.'
+   :enrichReq?.finishedAt?'Dernier complément en ligne le '+hm(enrichReq.finishedAt)+(enrichReq.note?' : '+enrichReq.note:'')+'.':'Aucune offre en attente de complément.'}
+$('#xXlsx').onclick=async()=>{const all=$('#xAll').checked;const n=offers.filter(o=>all||(!o.mergedInto&&!CLOSED.includes(o.status||'nouvelle'))).length;if(!n&&offers.length&&!all)return toast('Aucune offre en cours : coche « toutes les offres »');
+  await save('offres-'+(all?'toutes-':'en-cours-')+stamp()+'.xlsx',offersXlsx(all))};
+$('#impXlsx').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const st=$('#xImpState');st.textContent='Lecture de '+f.name+'…';
+  try{const rows=await readXlsx(await f.arrayBuffer());const r=await importRows(rows);
+    st.textContent=r.created+' offre(s) ajoutée(s), '+r.updated+' mise(s) à jour, '+r.same+' inchangée(s)'+(r.toEnrich?' · '+r.toEnrich+' à compléter en ligne':'')+(r.skipped.length?' · '+r.skipped.length+' ligne(s) ignorée(s) : '+r.skipped.slice(0,5).join(' ; ')+(r.skipped.length>5?'…':''):'');
+    toast('Import terminé');renderEnrich()}catch(err){st.textContent='Import impossible : '+(err.message||err)}};
 
 /* ---------- start ---------- */
 render();
@@ -806,6 +948,7 @@ render();
   const done=()=>{if(loaded.p&&loaded.o){clearTimeout(timer);setStatus('Enregistrement automatique · '+offers.length+' offre(s)'+(sample?'':' · fonctions Claude indisponibles dans cette vue'))}};
   db.doc('profile/main').onSnapshot(s=>{if(!pDirty){profile=s.exists?{...s.data()}:{};fillForm()}if(!s.metadata.fromCache){loaded.p=true;done()}},e=>{clearTimeout(timer);setStatus('Profil illisible ('+e.code+')',true)});
   db.doc('requests/search').onSnapshot(x=>{req=x.exists?x.data():null;renderReq()},()=>{});renderReq();
+  db.doc('requests/enrich').onSnapshot(x=>{enrichReq=x.exists?x.data():null;renderEnrich()},()=>{});
   db.collection('offers').onSnapshot(s=>{offers=s.docs.map(d=>({id:d.id,...d.data()}));if(!s.metadata.fromCache){loaded.o=true;done()}render()},e=>{clearTimeout(timer);setStatus('Offres illisibles ('+e.code+')',true)});
 })();
 }

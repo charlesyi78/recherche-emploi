@@ -40,7 +40,8 @@ Une recherche d'emploi, c'est des dizaines d'annonces sur plusieurs sites, un CV
 **Profil et données**
 - Import du CV et de la lettre depuis un PDF, un .docx ou un .txt (extraction du texte dans le navigateur).
 - Critères de recherche : postes, mots‑clés, lieux, télétravail, salaire minimum, expérience, secteurs, exclusions, contrats.
-- Export de toutes les offres en CSV (Excel, Google Sheets) ou JSON.
+- Export des offres en cours en Excel (.xlsx) avec des colonnes fixes (ID, lien, entreprise, poste, lieu, salaire, contrat, source, date de publication, profil recherché, pertinence, statut, suivi, notes, annonce) et un onglet « Mode d'emploi » ; export complet en CSV ou JSON.
+- Import Excel avec les mêmes colonnes : une offre déjà présente (même ID, même lien, ou même entreprise et même poste) est mise à jour au lieu d'être dupliquée, et les cellules vides ne remplacent rien. Les offres ajoutées ou incomplètes sont marquées « à compléter » : la veille quotidienne de Claude (mode artifact) recherche l'annonce en ligne, vérifie le lien et complète uniquement les champs vides, sans inventer d'offre ni de salaire. Le fichier .xlsx est lu et écrit dans le navigateur, sans bibliothèque externe.
 
 ## Comment l'utiliser
 
